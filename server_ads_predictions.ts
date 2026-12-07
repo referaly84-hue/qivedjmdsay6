@@ -4137,12 +4137,22 @@ export function scoreNationalCandidateWithVotes(
     leagueComp?: string | null;
     avgRating?: number;
     matches?: number;
+    starts?: number;
     goals?: number;
     assists?: number;
     minutes?: number;
     saves?: number;
     cleanSheets?: number;
     tackles?: number;
+    shots?: number;
+    xg?: number;
+    foulsEarned?: number;
+    foulsCommitted?: number;
+    teamWins?: number;
+    teamGA?: number;
+    yc?: number;
+    rc?: number;
+    workrateIndex?: number;
     stats2y?: string;
     isRegistered?: boolean;
   }
@@ -4153,14 +4163,25 @@ export function scoreNationalCandidateWithVotes(
       (Number(p?.rating) > 0 && Number(p?.rating) <= 10.5 ? Number(p.rating) : 0)
   );
   const matches = Number(opts?.matches ?? p?.matches ?? 0);
+  const starts = Number(opts?.starts ?? p?.starts ?? Math.round(matches * 0.7));
   const goals = Number(opts?.goals ?? p?.goals ?? 0);
   const assists = Number(opts?.assists ?? p?.assists ?? 0);
   const minutes = Number(opts?.minutes ?? p?.minutes ?? 0);
   const saves = Number(opts?.saves ?? p?.saves ?? 0);
   const cleanSheets = Number(opts?.cleanSheets ?? p?.cleanSheets ?? 0);
   const tackles = Number(opts?.tackles ?? p?.tackles ?? 0);
-  const pos = String(p?.pos || '');
-  const isGk = pos === 'ВР';
+  const shots = Number(opts?.shots ?? p?.shots ?? 0);
+  const xg = Number(opts?.xg ?? p?.xg ?? 0);
+  const foulsEarned = Number(opts?.foulsEarned ?? p?.foulsEarned ?? 0);
+  const foulsCommitted = Number(opts?.foulsCommitted ?? p?.foulsCommitted ?? 0);
+  const teamWins = Number(opts?.teamWins ?? p?.teamWins ?? 0);
+  const teamGA = Number(opts?.teamGA ?? p?.teamGA ?? 0);
+  const rc = Number(opts?.rc ?? p?.rc ?? 0);
+  const pos = String(p?.pos || '').trim().toUpperCase();
+  const isGk = pos === 'ВР' || pos === 'GK';
+  const isDef = ['ЦЗ', 'ЛЗ', 'ПЗ', 'ЛФЗ', 'ПФЗ', 'ЗАЩ'].includes(pos);
+  const isDmCm = pos === 'ОП' || pos === 'ЦП';
+  const isAmWing = ['АП', 'ЛП', 'ПП', 'ЛВ', 'ПВ'].includes(pos);
 
   const abroad = Boolean(
     opts?.isAbroad ||
@@ -4173,44 +4194,71 @@ export function scoreNationalCandidateWithVotes(
   let tierBonus = 0;
   if (abroad) {
     // Легионеры за границей не имеют матчей в статистике РПЛ, но имеют высокий приоритет
-    tierBonus = 75;
+    tierBonus = 78;
   } else if (comp === 'rpl') {
-    tierBonus = 45;
+    tierBonus = 46;
   } else if (comp === 'fnl') {
-    tierBonus = 20;
+    tierBonus = 18;
   } else if (comp === '2la_gold') {
-    tierBonus = 8;
+    tierBonus = 6;
   } else if (comp === '2la_silver') {
-    tierBonus = 5;
+    tierBonus = 3;
   } else if (comp.startsWith('2lb')) {
-    tierBonus = 0;
+    tierBonus = -2;
   } else if (comp.startsWith('media')) {
-    tierBonus = -20;
+    tierBonus = -22;
   } else if (!p?.teamId) {
-    tierBonus = -10;
+    tierBonus = -12;
   }
 
   const { matches2y, actions2y } = parseStats2yNums(opts?.stats2y ?? p?.stats2y);
   const bgBonus = Math.min(18, matches2y * 0.18 + actions2y * 0.35);
   const regBonus = opts?.isRegistered ? 4 : 0;
+  const injPenalty = p?.out ? -10 : 0;
 
-  let baseScore = tierBonus + bgBonus + regBonus;
+  let baseScore = tierBonus + bgBonus + regBonus + injPenalty;
   if (matches > 0) {
-    baseScore += Math.min(matches, 15) * 2.0 + Math.min(minutes / 90, 15) * 1.2;
-    if (avgRating > 0) {
-      baseScore += (avgRating - 6.3) * 14;
-    }
-    baseScore += goals * 4.5 + assists * 3.0;
+    const minAvg = minutes / Math.max(1, matches);
+    const equivMatches = minutes / 90;
+    // Надёжность выборки: 1–2 случайных матча или короткие выходы на замену не перебивают стабильных работяг
+    const countRel = matches >= 6 ? 1.0 : matches === 5 ? 0.92 : matches === 4 ? 0.80 : matches === 3 ? 0.64 : matches === 2 ? 0.46 : 0.26;
+    const minRel = Math.min(1.0, Math.max(0.35, minAvg / 70));
+    const sampleRel = countRel * minRel;
+
+    // 1. Объём игрового времени и роль в основе команды
+    baseScore += Math.min(equivMatches, 20) * 2.2 + Math.min(starts, 18) * 1.45 + Math.min(matches, 20) * 0.8;
+    // Бонус «рабочей лошадки» за стабильно высокие минуты за матч
+    if (matches >= 4 && minAvg >= 75) baseScore += 5.0;
+    else if (matches >= 4 && minAvg >= 60) baseScore += 2.5;
+
+    // 2. Позиционный вклад по реальной игре на поле (черновая работа, прессинг, обострение, командный результат)
     if (isGk) {
-      baseScore += saves * 0.7 + cleanSheets * 4.5;
+      const gaPerGame = teamGA / Math.max(1, matches);
+      baseScore += saves * 0.85 + cleanSheets * 5.2 + teamWins * 1.4;
+      baseScore -= Math.max(0, gaPerGame - 1.1) * 3.5 * sampleRel;
+    } else if (isDef) {
+      const gaPerGame = teamGA / Math.max(1, matches);
+      baseScore += tackles * 1.2 + cleanSheets * 3.0 + teamWins * 1.6 + foulsEarned * 0.45 + goals * 4.2 + assists * 3.5;
+      baseScore -= Math.max(0, gaPerGame - 1.25) * 2.4 * sampleRel;
+    } else if (isDmCm) {
+      baseScore += tackles * 1.15 + foulsEarned * 0.65 + shots * 0.55 + xg * 2.4 + assists * 3.8 + goals * 4.2 + teamWins * 1.5 + cleanSheets * 1.1;
+    } else if (isAmWing) {
+      baseScore += goals * 4.3 + assists * 3.8 + xg * 2.8 + shots * 0.60 + foulsEarned * 0.65 + tackles * 0.80 + teamWins * 1.3;
     } else {
-      baseScore += tackles * 0.45 + cleanSheets * 1.5;
+      baseScore += goals * 4.5 + assists * 3.4 + xg * 3.0 + shots * 0.62 + foulsEarned * 0.55 + tackles * 0.60 + teamWins * 1.2;
+    }
+    baseScore -= foulsCommitted * 0.12 + rc * 2.5;
+
+    // 3. Оценка за матчи (СрОц) — лишь умеренный модификатор, масштабированный по надёжности выборки
+    if (avgRating > 0) {
+      const ratingDelta = Math.max(-6, Math.min(11, (avgRating - 6.45) * 6.5));
+      baseScore += ratingDelta * sampleRel;
     }
   }
 
   const votes = votesMap.get(p?.id) || 0;
   if (votes <= 0) return baseScore;
-  const terribleForm = !abroad && matches > 0 && avgRating > 0 && avgRating < 5.9;
+  const terribleForm = !abroad && matches >= 3 && avgRating > 0 && avgRating < 5.85;
   if (terribleForm) return baseScore;
   const voteBonus = Math.min(votes, 15) * 3.5;
   return baseScore + voteBonus;
@@ -4230,7 +4278,7 @@ export function buildNationalProposalAiLines(ntCurrent: any): {
   }
   const abroadHint = ' ВАЖНО: Российские легионеры, выступающие за рубежом (помечены [ЛЕГИОНЕР: ...]), имеют ВЫСОКИЙ ПРИОРИТЕТ при вызове в сборную, даже если у них 0 матчей в статистике РПЛ — они получают практику в зарубежных чемпионатах и должны активно вызываться в состав.';
   const aiInstructionSuffix = (playerProposals.length
-    ? ' Клубы и болельщики предложили часть кандидатов через голосование (указано [ПРЕДЛОЖЕН: X гол.]). Если два игрока показывают сопоставимые хорошие результаты и осталось спорное место в заявке — отдавай приоритет игроку с большим числом голосов (например 4 голоса важнее 1). Но если игрок с высоким числом голосов играет откровенно плохо (средняя оценка СрОц < 5.9 или провальная форма), бери достойно играющего кандидата даже с 1 голосом.'
+    ? ' Клубы и болельщики предложили часть кандидатов через голосование (указано [ПРЕДЛОЖЕН: X гол.]). Если два игрока показывают сопоставимую работу и вклад на поле и осталось спорное место в заявке — отдавай приоритет игроку с большим числом голосов (например 4 голоса важнее 1). Но если игрок с высоким числом голосов мало играет или проваливается по игре (СрОц < 5.85 на дистанции), бери стабильно работающего на поле кандидата даже с 1 голосом.'
     : '') + abroadHint;
   return { votesMap, notesByPid, aiInstructionSuffix };
 }

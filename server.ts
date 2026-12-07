@@ -6723,10 +6723,13 @@ function getEligibleForeignClubPool(player2: any, clubCtx?: any, db2?: any, seas
   }
 
   const isTopLeague = comp === "rpl";
+  const isWildcard = Boolean(seasonStats?.isWildcard);
   const isHighValueStar = mvMln >= 6.0 || (mvMln >= 3.5 && (ga >= 6 || (avgR >= 7.35 && games >= 6)));
   const isStrongOutput = games >= 6 && (ga >= 7 || (avgR >= 7.35 && ga >= 3));
   let maxReputation = 84;
-  if (isBenchTarget) {
+  if (isWildcard) {
+    maxReputation = 74;
+  } else if (isBenchTarget) {
     maxReputation = (isTopLeague && isUpperHalf && age <= 23 && mvMln >= 3.0) ? 76 : 74;
   } else if (comp === "2la_gold" || comp === "2la_silver") {
     maxReputation = rank <= 3 && age <= 22 && avgR >= 7.05 ? 72 : 69;
@@ -6739,7 +6742,10 @@ function getEligibleForeignClubPool(player2: any, clubCtx?: any, db2?: any, seas
   }
 
   let pool = FOREIGN_CLUBS.filter((c) => Number(c.reputation || 75) <= maxReputation);
-  if (isBenchTarget) {
+  if (isWildcard) {
+    const pWild = pool.filter((c) => c.reputation <= 74);
+    if (pWild.length) pool = pWild;
+  } else if (isBenchTarget) {
     const pBench = pool.filter((c) => c.reputation <= (age <= 23 && mvMln >= 2.5 ? 76 : 74));
     if (pBench.length) pool = pBench;
   } else if ((isTopContender || isHighValueStar) && (mvMln >= 7.5 || isStrongOutput || (avgR >= 7.50 && games >= 7))) {
@@ -7304,6 +7310,7 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
     const isDef = ["ЦЗ", "ЛЗ", "ПЗ", "ОП"].includes(pObj.pos);
     const eligibleFormPool = getEligibleForeignClubPool(pObj, clubCtx, db2, st);
     const eligibleBenchPool = getEligibleForeignClubPool(pObj, clubCtx, db2, { ...st, isBenchTarget: true });
+    const eligibleWildcardPool = getEligibleForeignClubPool(pObj, clubCtx, db2, { ...st, isWildcard: true });
 
     // 2. Обновляем каждого текущего зарубежного наблюдателя за этим игроком
     const survivingWatchers: any[] = [];
@@ -7312,12 +7319,20 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
       if (!wClub) continue;
       const wTier = getForeignClubTier(wClub);
       const isBenchWatch = wItem.focus === "bench_depth";
+      const isWildcardWatch = wItem.focus === "wildcard";
 
       if (isBenchWatch) {
         wItem.watchedMatches = Number(wItem.watchedMatches || 0) + 1;
         wItem.consecutivePoor = (didPlay && mRating < 6.0) ? Number(wItem.consecutivePoor || 0) + 1 : 0;
         const wDelta = (didPlay && mRating >= 6.8) ? 7 : (!didPlay ? 6 : (mRating < 6.0 ? -12 : 2));
         wItem.heat = Math.max(0, Math.min(100, Math.round((wItem.heat || 30) + wDelta)));
+      } else if (isWildcardWatch) {
+        wItem.watchedMatches = Number(wItem.watchedMatches || 0) + 1;
+        wItem.consecutivePoor = (didPlay && mRating < 5.9) ? Number(wItem.consecutivePoor || 0) + 1 : 0;
+        const wDelta = didPlay
+          ? (mRating >= 7.2 ? 8 : mRating >= 6.55 ? 5 : mRating < 5.8 ? -10 : 1)
+          : (clubDone >= 8 ? 3 : -2);
+        wItem.heat = Math.max(0, Math.min(100, Math.round((wItem.heat || 34) + wDelta)));
       } else {
         if (!didPlay) {
           wItem.heat = Math.max(0, Number(wItem.heat || 30) - 3);
@@ -7357,7 +7372,7 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
         wItem.heat = Math.max(0, Math.min(100, Math.round((wItem.heat || 30) + dHeat)));
       }
 
-      const poolForWatcher = isBenchWatch ? eligibleBenchPool : eligibleFormPool;
+      const poolForWatcher = isWildcardWatch ? eligibleWildcardPool : (isBenchWatch ? eligibleBenchPool : eligibleFormPool);
       const stillEligible = (clubCtx.isFnl ? isForeignClubAllowedForFnl(wClub) : true) &&
         (poolForWatcher.some((c) => c.id === wClub.id) || (!clubCtx.isFnl && getForeignClubQuota(db2, wClub, targetSeason).eligible));
       let dropReason = "";
@@ -7367,14 +7382,18 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
         dropReason = !quotaOk
           ? `«${wClub.name}» закрыл свой лимит на сезон другим игроком и прекратил наблюдение.`
           : `«${wClub.name}» пересмотрел трансферный шорт-лист и отказался от игрока.`;
-      } else if (!isBenchWatch && wItem.watchedMatches >= 2 && (mRating < 6.1 || wItem.consecutivePoor >= 2 || wItem.heat < 20)) {
+      } else if (!isBenchWatch && !isWildcardWatch && wItem.watchedMatches >= 2 && (mRating < 6.1 || wItem.consecutivePoor >= 2 || wItem.heat < 20)) {
         const dropChance = mRating < 5.8 || wItem.consecutivePoor >= 2 ? 0.85 : 0.55;
         if (Math.random() < dropChance) {
           dropReason = wItem.consecutivePoor >= 2
             ? `После ${wItem.consecutivePoor} слабых матчей подряд скауты «${wClub.name}» отказались от интереса.`
             : `Неудачная игра (${mRating.toFixed(1)}) охладила интерес скаутов «${wClub.name}».`;
         }
-      } else if (wItem.watchedMatches >= (isBenchWatch ? 7 : (wTier === "top" ? 8 : 7)) && Math.random() < 0.28) {
+      } else if (isWildcardWatch && wItem.watchedMatches >= 2 && ((didPlay && mRating < 5.7) || wItem.consecutivePoor >= 2 || wItem.heat < 18)) {
+        if (Math.random() < 0.7) {
+          dropReason = `Скауты «${wClub.name}» отказались от точечного варианта после спада игрока.`;
+        }
+      } else if (wItem.watchedMatches >= (isBenchWatch ? 7 : isWildcardWatch ? 8 : (wTier === "top" ? 8 : 7)) && Math.random() < 0.28) {
         dropReason = `«${wClub.name}» завершил цикл просмотра (${wItem.watchedMatches} игр) и переключился на альтернативный вариант.`;
       }
 
@@ -7444,8 +7463,14 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
       (!isFnl ? clubCtx.rank <= 10 : clubCtx.rank <= 8) &&
       Math.random() < (isFnl ? 0.015 : 0.08);
 
-    if (watch.watchedClubs.length < maxWatchersThisPlayer && countRuClubWatched(clubObj.id) < maxClubWatched && (canAddFormWatcher || canAddBenchWatcher)) {
-      const targetPool = canAddBenchWatcher ? eligibleBenchPool : eligibleFormPool;
+    // Редкие реалистичные скаутские истории («в очень редкие моменты»): крепкие рабочие игроки и ротация из любого клуба (строго не за 1 матч)
+    const canAddWildcardWatcher = !canAddFormWatcher && !canAddBenchWatcher && (
+      (didPlay && st.games >= (isFnl ? 7 : 5) && st.minutes >= (isFnl ? 400 : 260) && mRating >= 6.55 && st.avgRating >= (isFnl ? 6.75 : 6.55) && age <= 29 && Math.random() < (isFnl ? 0.008 : 0.024)) ||
+      (clubDone >= (isFnl ? 10 : 8) && st.games >= 2 && st.games <= 6 && age >= 19 && age <= 26 && mvMln >= (isFnl ? 0.15 : 0.45) && Math.random() < (isFnl ? 0.006 : 0.016))
+    );
+
+    if (watch.watchedClubs.length < maxWatchersThisPlayer && countRuClubWatched(clubObj.id) < maxClubWatched && (canAddFormWatcher || canAddBenchWatcher || canAddWildcardWatcher)) {
+      const targetPool = canAddWildcardWatcher ? eligibleWildcardPool : (canAddBenchWatcher ? eligibleBenchPool : eligibleFormPool);
       const availableWatchers = targetPool.filter((c) =>
         (!isFnl || isForeignClubAllowedForFnl(c)) &&
         !currentWatcherIds.has(c.id) &&
@@ -7458,9 +7483,12 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
           : (watch.watchedClubs.length === 0 || (canAddFormWatcher && (mvMln >= 4.0 || gaSeason >= 6 || watch.heat >= 62) && Math.random() < 0.42) || (canAddBenchWatcher && Math.random() < 0.25));
         if (shouldJoin) {
           const picked = availableWatchers[Math.floor(Math.random() * availableWatchers.length)];
-          const initHeat = canAddBenchWatcher
-            ? Math.max(30, Math.min(48, Math.round(32 + mvMln * 2.5)))
-            : Math.max(32, Math.min(62, Math.round(watch.heat * 0.85)));
+          const watchFocus = canAddWildcardWatcher ? "wildcard" : (canAddBenchWatcher ? "bench_depth" : "form");
+          const initHeat = canAddWildcardWatcher
+            ? Math.max(32, Math.min(48, Math.round(34 + Math.max(0, st.avgRating - 6.3) * 10)))
+            : canAddBenchWatcher
+              ? Math.max(30, Math.min(48, Math.round(32 + mvMln * 2.5)))
+              : Math.max(32, Math.min(62, Math.round(watch.heat * 0.85)));
           watch.watchedClubs.push({
             clubId: picked.id,
             name: picked.name,
@@ -7472,7 +7500,7 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
             watchedMatches: 1,
             consecutivePoor: 0,
             watchStartedAt: nowIso,
-            focus: canAddBenchWatcher ? "bench_depth" : "form"
+            focus: watchFocus
           });
           watch.watchStartedAt = watch.watchStartedAt || nowIso;
         }
@@ -7511,6 +7539,7 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
       if (isFnl && !isForeignClubAllowedForFnl(watchedClub)) continue;
       const buyerTier = getForeignClubTier(watchedClub);
       const isBenchWatch = wItem.focus === "bench_depth";
+      const isWildcardWatch = wItem.focus === "wildcard";
 
       if (isBenchWatch) {
         if (!st.isBenchTarget || clubDone < (isFnl ? 10 : 8)) continue;
@@ -7531,6 +7560,30 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
           isBenchOffer: true,
           preferLoan: Math.random() < 0.72,
           priority: benchPriority
+        });
+        continue;
+      }
+
+      if (isWildcardWatch) {
+        if (buyerTier !== "lower" && buyerTier !== "modest") continue;
+        if (wItem.watchedMatches < (isFnl ? 5 : 4) || Number(wItem.heat || 0) < (isFnl ? 76 : 68)) continue;
+        if (st.games < 2) continue;
+        const wildcardPriority = 36 + st.avgRating * 4.5 + (age <= 24 ? 4 : 0) + Math.min(8, mvMln * 1.5) + Number(wItem.heat || 0) * 0.15;
+        readyCandidates.push({
+          pObj,
+          clubObj,
+          clubCtx,
+          clubDone,
+          mvMln,
+          st,
+          watch,
+          watcher: wItem,
+          watchedClub,
+          buyerTier,
+          isBenchOffer: false,
+          isWildcardOffer: true,
+          preferLoan: Math.random() < 0.62,
+          priority: wildcardPriority
         });
         continue;
       }
@@ -7621,23 +7674,27 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
     const statsMult = gaTotal >= 7 ? 1.35 : gaTotal >= 5 ? 1.15 : 1.0;
 
     let baseProb = isCandFnl
-      ? (cand.isBenchOffer ? 0.025 : (wHeat >= 86 ? 0.06 : 0.035))
-      : cand.isBenchOffer
-        ? (wHeat >= 82 ? 0.14 : 0.09)
-        : cand.buyerTier === "top"
-          ? (wHeat >= 92 ? 0.18 : 0.11)
-          : cand.buyerTier === "mid"
-            ? (wHeat >= 84 ? 0.20 : 0.13)
-            : (wHeat >= 76 ? 0.18 : 0.11);
-    if (!isCandFnl && !cand.isBenchOffer) {
+      ? (cand.isWildcardOffer ? 0.025 : cand.isBenchOffer ? 0.025 : (wHeat >= 86 ? 0.06 : 0.035))
+      : cand.isWildcardOffer
+        ? 0.055
+        : cand.isBenchOffer
+          ? (wHeat >= 82 ? 0.14 : 0.09)
+          : cand.buyerTier === "top"
+            ? (wHeat >= 92 ? 0.18 : 0.11)
+            : cand.buyerTier === "mid"
+              ? (wHeat >= 84 ? 0.20 : 0.13)
+              : (wHeat >= 76 ? 0.18 : 0.11);
+    if (!isCandFnl && !cand.isBenchOffer && !cand.isWildcardOffer) {
       baseProb = Math.min(0.45, baseProb * rankMult * mvMult * statsMult);
     }
     if (Math.random() > baseProb) continue;
 
     const summary = formatSeasonSummaryText(cand.pObj, cand.st);
-    const triggerReason = cand.isBenchOffer
-      ? `Усиление со скамейки / игровая практика (${cand.clubCtx.rank}-е место ${String(cand.clubCtx.comp || "rpl").toUpperCase()}): ${summary}`
-      : `Сезонная форма (${cand.clubCtx.rank}-е место ${String(cand.clubCtx.comp || "rpl").toUpperCase()}): ${summary}`;
+    const triggerReason = cand.isWildcardOffer
+      ? `Точечный запрос по игроку ротации/рабочего профиля (${cand.clubCtx.rank}-е место ${String(cand.clubCtx.comp || "rpl").toUpperCase()}): ${summary}`
+      : cand.isBenchOffer
+        ? `Усиление со скамейки / игровая практика (${cand.clubCtx.rank}-е место ${String(cand.clubCtx.comp || "rpl").toUpperCase()}): ${summary}`
+        : `Сезонная форма (${cand.clubCtx.rank}-е место ${String(cand.clubCtx.comp || "rpl").toUpperCase()}): ${summary}`;
     const offer = await createForeignOfferWithAI({
       player: cand.pObj,
       club: cand.clubObj,
@@ -7647,9 +7704,11 @@ async function checkForeignInterestAfterMatch(db2: any, match: any, fixture: any
       preferLoan: cand.preferLoan,
       preferredBuyerId: cand.watchedClub.id,
       triggerReason,
-      performanceReason: cand.isBenchOffer
-        ? `Скауты «${cand.watchedClub.name}» обратили внимание на резервиста ${cand.pObj.name} (${summary}) и готовы предложить ${cand.preferLoan ? "аренду" : "переход"}.`
-        : `Скауты «${cand.watchedClub.name}» вели ${cand.pObj.name} (${cand.st.games} игр, ${summary}) и направили официальное предложение.`
+      performanceReason: cand.isWildcardOffer
+        ? `Клуб «${cand.watchedClub.name}» решил выйти с неожиданным точечным предложением по ${cand.pObj.name} (${summary}) для укрепления обоймы.`
+        : cand.isBenchOffer
+          ? `Скауты «${cand.watchedClub.name}» обратили внимание на резервиста ${cand.pObj.name} (${summary}) и готовы предложить ${cand.preferLoan ? "аренду" : "переход"}.`
+          : `Скауты «${cand.watchedClub.name}» вели ${cand.pObj.name} (${cand.st.games} игр, ${summary}) и направили официальное предложение.`
     });
     offer.autoRoundKey = roundKey;
     offer.isAuto = true;
@@ -37754,6 +37813,9 @@ function getNationalPlayerSeasonStatsMap(): Map<string, any> {
         ? ps.side
         : (ps?.t === f.away ? "away" : (ps?.t === f.home ? "home" : (dbP?.teamId === f.away ? "away" : "home")));
       const oppGoals = side === "away" ? hg : ag;
+      const ownGoals = side === "away" ? ag : hg;
+      const isWin = ownGoals > oppGoals ? 1 : 0;
+      const isStarter = ps?.started === true || minVal >= 60;
       const csInc = isGk
         ? (Number(ps?.cs || 0) > 0 || (oppGoals === 0 && minVal >= 45) ? 1 : 0)
         : (oppGoals === 0 && minVal >= 45 ? 1 : 0);
@@ -37762,12 +37824,18 @@ function getNationalPlayerSeasonStatsMap(): Map<string, any> {
       if (!entry) {
         entry = {
           matches: 0,
+          starts: 0,
           minutes: 0,
           goals: 0,
           assists: 0,
           saves: 0,
           cleanSheets: 0,
           tackles: 0,
+          shots: 0,
+          foulsEarned: 0,
+          foulsCommitted: 0,
+          teamWins: 0,
+          teamGA: 0,
           yc: 0,
           rc: 0,
           xg: 0,
@@ -37778,12 +37846,18 @@ function getNationalPlayerSeasonStatsMap(): Map<string, any> {
         map.set(pid, entry);
       }
       entry.matches += 1;
+      if (isStarter) entry.starts += 1;
       entry.minutes += minVal;
       entry.goals += Number(ps?.g || 0);
       entry.assists += Number(ps?.a || 0);
       if (isGk) entry.saves += Number(ps?.sv || 0);
       entry.cleanSheets += csInc;
       entry.tackles += Number(ps?.tk || 0);
+      entry.shots += Number(ps?.sh || 0);
+      entry.foulsEarned += Number(ps?.fa || 0);
+      entry.foulsCommitted += Number(ps?.ff || 0);
+      entry.teamWins += isWin;
+      entry.teamGA += oppGoals;
       entry.yc += Number(ps?.yc || 0);
       entry.rc += Number(ps?.rc || 0);
       entry.xg = +(entry.xg + Number(ps?.xg || 0)).toFixed(2);
@@ -37821,13 +37895,23 @@ function getPlayerNationalStats(p: any) {
   if (!p) {
     return {
       matches: 0,
+      starts: 0,
       minutes: 0,
       goals: 0,
       assists: 0,
       saves: 0,
       cleanSheets: 0,
       tackles: 0,
+      shots: 0,
+      xg: 0,
+      foulsEarned: 0,
+      foulsCommitted: 0,
+      teamWins: 0,
+      teamGA: 0,
+      yc: 0,
+      rc: 0,
       avgRating: 0,
+      workrateIndex: 0,
       isAbroad: false,
       leagueComp: null as string | null,
       leagueName: "—",
@@ -37848,25 +37932,48 @@ function getPlayerNationalStats(p: any) {
 
   const hasSim = Boolean(s && s.matches > 0);
   const matches = hasSim ? s.matches : Number(p.matches || 0);
+  const starts = hasSim ? Number(s.starts || 0) : Math.round(matches * 0.7);
   const minutes = hasSim ? s.minutes : Number(p.minutes || 0);
   const goals = hasSim ? s.goals : Number(p.goals || 0);
   const assists = hasSim ? s.assists : Number(p.assists || 0);
   const saves = hasSim ? s.saves : Number(p.saves || 0);
   const cleanSheets = hasSim ? s.cleanSheets : Number(p.cleanSheets || 0);
   const tackles = hasSim ? s.tackles : Number(p.tackles || 0);
+  const shots = hasSim ? Number(s.shots || 0) : 0;
+  const xg = hasSim ? Number(s.xg || 0) : 0;
+  const foulsEarned = hasSim ? Number(s.foulsEarned || 0) : 0;
+  const foulsCommitted = hasSim ? Number(s.foulsCommitted || 0) : 0;
+  const teamWins = hasSim ? Number(s.teamWins || 0) : 0;
+  const teamGA = hasSim ? Number(s.teamGA || 0) : 0;
+  const yc = hasSim ? Number(s.yc || 0) : 0;
+  const rc = hasSim ? Number(s.rc || 0) : 0;
   const avgRating = hasSim
     ? Number(s.avgRating || 0)
     : ((Number.isFinite(rawRating) && rawRating > 0 && rawRating <= 10.5) ? +rawRating.toFixed(2) : 0);
+  const isGk = String(p.pos || "").toUpperCase() === "ВР";
+  const workrateIndex = matches > 0
+    ? Math.round((minutes / 90) * 3 + starts * 2 + (isGk ? saves * 0.8 + cleanSheets * 4 : tackles * 1.4 + shots * 0.6 + xg * 2.5 + foulsEarned * 0.8 + goals * 3 + assists * 3) + teamWins * 1.2)
+    : 0;
 
   return {
     matches,
+    starts,
     minutes,
     goals,
     assists,
     saves,
     cleanSheets,
     tackles,
+    shots,
+    xg,
+    foulsEarned,
+    foulsCommitted,
+    teamWins,
+    teamGA,
+    yc,
+    rc,
     avgRating,
+    workrateIndex,
     isAbroad: abroad,
     leagueComp,
     leagueName,
@@ -37964,6 +38071,49 @@ function ensureNationalTeam(teamType: "main" | "u21" = "main") {
   };
   return db.nationalTeam;
 }
+const NATIONAL_QUOTA_POSES = ["ВР", "ЛЗ", "ЦЗ", "ПЗ", "ОП", "ЛП", "ЦП", "ПП", "АП", "ЛВ", "ЦФ", "ПВ"] as const;
+const DEFAULT_NATIONAL_POS_CONFIG: Record<"extended" | "final", Record<string, number>> = {
+  extended: { ВР: 4, ЛЗ: 3, ЦЗ: 7, ПЗ: 3, ОП: 4, ЛП: 2, ЦП: 5, ПП: 2, АП: 3, ЛВ: 2, ЦФ: 3, ПВ: 2 },
+  final: { ВР: 3, ЛЗ: 2, ЦЗ: 4, ПЗ: 2, ОП: 2, ЛП: 1, ЦП: 3, ПП: 1, АП: 2, ЛВ: 2, ЦФ: 2, ПВ: 1 }
+};
+function normNationalQuotaPos(pos: any): string {
+  const p = String(pos || "").trim().toUpperCase();
+  if (p === "ВР" || p === "GK") return "ВР";
+  if (p === "ЛЗ" || p === "ЛФЗ" || p === "LB") return "ЛЗ";
+  if (p === "ПЗ" || p === "ПФЗ" || p === "RB") return "ПЗ";
+  if (p === "ЦЗ" || p === "ЗАЩ" || p === "ЗЩ" || p === "CB" || p === "DEF") return "ЦЗ";
+  if (p === "ОП" || p === "DM") return "ОП";
+  if (p === "ЛП" || p === "LM") return "ЛП";
+  if (p === "ПП" || p === "RM") return "ПП";
+  if (p === "АП" || p === "AM") return "АП";
+  if (p === "ЛВ" || p === "ЛН" || p === "LW") return "ЛВ";
+  if (p === "ПВ" || p === "ПН" || p === "RW") return "ПВ";
+  if (p === "ЦФ" || p === "СТ" || p === "НАП" || p === "ФРВ" || p === "НП" || p === "ST" || p === "CF" || p === "FWD") return "ЦФ";
+  if (p === "ЦП" || p === "CM" || p === "MID") return "ЦП";
+  return "ЦП";
+}
+function sanitizeNationalPosConfig(raw: any, stage: "extended" | "final"): Record<string, number> {
+  const def = DEFAULT_NATIONAL_POS_CONFIG[stage] || DEFAULT_NATIONAL_POS_CONFIG.extended;
+  const out: Record<string, number> = {};
+  let sum = 0;
+  for (const pos of NATIONAL_QUOTA_POSES) {
+    const hasKey = raw && typeof raw === "object" && Object.prototype.hasOwnProperty.call(raw, pos);
+    const val = hasKey ? Math.max(0, Math.min(20, Math.round(Number(raw[pos]) || 0))) : def[pos];
+    out[pos] = val;
+    sum += val;
+  }
+  if (sum <= 0) {
+    return { ...def };
+  }
+  return out;
+}
+function nationalPosLineGroup(pos: string): "gk" | "def" | "mid" | "fwd" {
+  const np = normNationalQuotaPos(pos);
+  if (np === "ВР") return "gk";
+  if (np === "ЛЗ" || np === "ЦЗ" || np === "ПЗ") return "def";
+  if (np === "ЛВ" || np === "ЦФ" || np === "ПВ") return "fwd";
+  return "mid";
+}
 function enrichNationalBreak(brk, teamType: "main" | "u21" = "main") {
   const tt = normalizeNationalTeamType(teamType);
   const enrichIds = (ids) => (ids || []).map((id) => {
@@ -37987,10 +38137,14 @@ function enrichNationalBreak(brk, teamType: "main" | "u21" = "main") {
       goals: st.goals,
       assists: st.assists,
       matches: st.matches,
+      starts: st.starts,
       minutes: st.minutes,
       saves: st.saves,
       cleanSheets: st.cleanSheets,
       tackles: st.tackles,
+      shots: st.shots,
+      xg: st.xg,
+      workrateIndex: st.workrateIndex,
       avgRating: st.avgRating,
       rating: st.avgRating
     };
@@ -38046,8 +38200,13 @@ function enrichNationalBreak(brk, teamType: "main" | "u21" = "main") {
     };
   }).sort((a, b) => b.votes - a.votes || (b.avgRating || 0) - (a.avgRating || 0) || (b.matches || 0) - (a.matches || 0) || (NATIONAL_POS_ORDER[a.pos] ?? 99) - (NATIONAL_POS_ORDER[b.pos] ?? 99));
   const enrichedOpponentProposals = [...opponentProposals].sort((a, b) => b.votes - a.votes);
+  const posConfig = {
+    extended: sanitizeNationalPosConfig(brk?.posConfig?.extended, "extended"),
+    final: sanitizeNationalPosConfig(brk?.posConfig?.final, "final")
+  };
   return {
     ...brk,
+    posConfig,
     teamType: tt,
     teamLogo: ntSelfLogo,
     seniorFinalIds: tt === "u21" ? Array.from(seniorFinalSet) : [],
@@ -38077,8 +38236,11 @@ app.get("/api/national", (req, res) => {
 app.post("/api/admin/national/generate", admin, async (req, res) => {
   const teamType = normalizeNationalTeamType(req.body.team);
   const nt = ensureNationalTeam(teamType);
-  const stage = req.body.stage === "final" ? "final" : "extended";
-  const count = stage === "final" ? 25 : 40;
+  const stage: "extended" | "final" = req.body.stage === "final" ? "final" : "extended";
+  const posTargets = sanitizeNationalPosConfig(req.body.posCounts ?? nt.current?.posConfig?.[stage], stage);
+  nt.current.posConfig ||= {};
+  nt.current.posConfig[stage] = posTargets;
+  const count = Object.values(posTargets).reduce((s, n) => s + Number(n || 0), 0);
   if (req.body.title) nt.current.title = String(req.body.title).trim();
   let pool2 = db.players.filter((p) => isRussianNationalEligible(p, teamType));
   if (teamType === "u21") {
@@ -38107,41 +38269,37 @@ app.post("/api/admin/national/generate", admin, async (req, res) => {
     scoreByPid.set(p.id, scoreNationalCandidateWithVotes(p, votesMap, st));
   }
   const sortedPool = [...pool2].sort((a, b) => (scoreByPid.get(b.id) || 0) - (scoreByPid.get(a.id) || 0));
-  let chosenIds: string[] = [];
+  const byId = new Map(sortedPool.map((p) => [p.id, p]));
+  let llmSuggestedIds: string[] = [];
+
   if (hasLLM() && sortedPool.length > 0) {
     try {
       const candidateSet = new Map<string, any>();
-      // Всегда включаем легионеров за рубежом в пул кандидатов для ИИ, чтобы они не терялись из-за 0 матчей в РПЛ
+      // Всегда включаем легионеров за рубежом и предложенных игроками/болельщиками
       for (const p of sortedPool) {
-        if (statsByPid.get(p.id)?.isAbroad) candidateSet.set(p.id, p);
+        if (statsByPid.get(p.id)?.isAbroad || (votesMap.get(p.id) || 0) > 0) {
+          candidateSet.set(p.id, p);
+        }
       }
-      // Включаем всех предложенных и поддержанных голосами
-      for (const p of sortedPool) {
-        if ((votesMap.get(p.id) || 0) > 0) candidateSet.set(p.id, p);
-      }
-      // Гарантируем минимальное представительство каждой линии (особенно ВР, чтобы вратари не терялись из-за голов полевых)
-      const lineMinSlices: Array<{ poses: Set<string>; min: number }> = [
-        { poses: new Set(["ВР"]), min: 9 },
-        { poses: new Set(["ЦЗ", "ЛЗ", "ПЗ", "ЛФЗ", "ПФЗ"]), min: 20 },
-        { poses: new Set(["ОП", "ЦП", "ПП", "ЛП", "АП"]), min: 22 },
-        { poses: new Set(["ЦФ", "ПВ", "ЛВ", "СТ"]), min: 14 },
-      ];
-      for (const lm of lineMinSlices) {
+      // Гарантируем достаточное число кандидатов по КАЖДОЙ точной позиции (учитывая запрос пользователя)
+      for (const qPos of NATIONAL_QUOTA_POSES) {
+        const need = Math.max(4, (posTargets[qPos] || 0) * 2 + 2);
         let taken = 0;
         for (const p of sortedPool) {
-          if (taken >= lm.min) break;
-          if (lm.poses.has(String(p.pos || ""))) {
+          if (taken >= need) break;
+          if (normNationalQuotaPos(p.pos) === qPos) {
             candidateSet.set(p.id, p);
             taken += 1;
           }
         }
       }
+      const poolMax = Math.max(110, count * 3);
       for (const p of sortedPool) {
-        if (candidateSet.size >= 98) break;
+        if (candidateSet.size >= poolMax) break;
         candidateSet.set(p.id, p);
       }
       const BOILERPLATE_FORM = "в хорошей спортивной форме, тренируется с полной отдачей";
-      const candidates = Array.from(candidateSet.values()).slice(0, 100).map(
+      const candidates = Array.from(candidateSet.values()).slice(0, 130).map(
         (p) => {
           const st = statsByPid.get(p.id) || getPlayerNationalStats(p);
           const votes = votesMap.get(p.id) || 0;
@@ -38149,35 +38307,52 @@ app.post("/api/admin/national/generate", admin, async (req, res) => {
           const pAge = ageOfPlayer(p);
           const abroadTag = st.isAbroad ? `|ЛЕГИОНЕР:${st.clubLabel}` : "";
           const vTag = votes > 0 ? `|ПРЕДЛОЖЕН:${votes} гол.${pNote ? ` (${pNote})` : ""}` : "";
-          const statPart = st.matches > 0
-            ? `Сезон:${st.matches}м/${st.minutes}мин Г:${st.goals} П:${st.assists}${p.pos === "ВР" ? ` Сейв:${st.saves} Сух:${st.cleanSheets}` : ` Отб:${st.tackles}`}${st.avgRating > 0 ? ` СрОц:${st.avgRating.toFixed(2)}` : ""}`
-            : `Сезон:0м`;
+          let statPart = "Сезон:0м";
+          if (st.matches > 0) {
+            const avgMin = Math.round(st.minutes / Math.max(1, st.matches));
+            const workHighlights: string[] = [];
+            if (st.matches >= 4 && avgMin >= 70) workHighlights.push("основной по минутам");
+            if (p.pos === "ВР") {
+              if (st.saves >= st.matches * 2.8) workHighlights.push("высокая нагрузка в воротах");
+              if (st.cleanSheets >= 2) workHighlights.push("надёжен на ноль");
+              statPart = `Сезон:${st.matches}м(${st.starts}старт)/${st.minutes}мин Поб:${st.teamWins} Сейв:${st.saves} Сух:${st.cleanSheets} Проп:${st.teamGA}${st.avgRating > 0 ? ` СрОц:${st.avgRating.toFixed(2)}` : ""}`;
+            } else {
+              if (st.tackles >= st.matches * 1.4) workHighlights.push("много отборов/черновой работы");
+              if (st.foulsEarned >= st.matches * 1.1) workHighlights.push("часто собирает фолы/давление");
+              if (st.shots >= st.matches * 1.4 || st.xg >= 1.5) workHighlights.push("активно угрожает воротам");
+              statPart = `Сезон:${st.matches}м(${st.starts}старт)/${st.minutes}мин Поб:${st.teamWins} Г:${st.goals} П:${st.assists} Уд:${st.shots} xG:${st.xg} Отб:${st.tackles} ФолНаНём:${st.foulsEarned}${st.avgRating > 0 ? ` СрОц:${st.avgRating.toFixed(2)}` : ""}`;
+            }
+            if (workHighlights.length) statPart += `|Работа:${workHighlights.join(", ")}`;
+          }
           const stats2yTag = p.stats2y ? `|Прошл:${String(p.stats2y).slice(0, 55)}` : "";
           const rawForm = String(p.form || "").trim();
           const formTag = (rawForm && rawForm.toLowerCase() !== BOILERPLATE_FORM) ? `|Форма:${rawForm.slice(0, 60)}` : "";
           const outTag = p.out ? `|ТРАВМА/ДИСКВ:${outText(p) || p.out}` : "";
-          return `${p.id}|${p.name}|${p.pos}|Возр:${pAge ?? "?"}|${st.clubLabel}|Лига:${st.leagueName}|${statPart}${stats2yTag}${formTag}${outTag}${abroadTag}${vTag}`;
+          return `${p.id}|${p.name}|${normNationalQuotaPos(p.pos)}(${p.pos})|Возр:${pAge ?? "?"}|${st.clubLabel}|Лига:${st.leagueName}|${statPart}${stats2yTag}${formTag}${outTag}${abroadTag}${vTag}`;
         }
       ).join("\n");
+      const posQuotaText = NATIONAL_QUOTA_POSES.map((pos) => `${pos}: ${posTargets[pos]}`).join(", ");
       const teamLabelSys = teamType === "u21"
         ? "молодёжной сборной России U21 (игроки до 21 года включительно)"
         : "сборной России";
       const teamLabelPrompt = teamType === "u21"
         ? "молодёжной сборной России U21 (до 21 года)"
         : "сборной России";
-      const sys = `Ты — главный тренер ${teamLabelSys} по футболу. Выбирай состав строго по позиции (минимум ${stage === "final" ? "3 вратаря, 8 защитников, 8 полузащитников, 4 нападающих" : "4 вратаря, 12 защитников, 14 полузащитников, 7 нападающих"}), опираясь на уровень лиги (РПЛ и зарубежные лиги приоритетнее ФНЛ/2-й лиги и тем более Медиалиги), статистику текущего сезона (матчи, минуты, голы, пасы, сейвы/сухие матчи, СрОц), прошлый бэкграунд и возраст/роль в клубе. Российские легионеры за рубежом имеют высокий приоритет.` + aiInstructionSuffix;
-      const prompt = `Сформируй ${stage === "final" ? "ИТОГОВЫЙ (основной) состав (ровно 25 игроков)" : "РАСШИРЕННЫЙ состав (ровно 40 игроков)"} ${teamLabelPrompt} на ближайшую паузу из списка кандидатов:\n${candidates}\n\nВерни JSON: {"ids": ["id1", "id2", ...]}`;
-      const raw = await llm(sys, prompt, { json: true, task: teamType === "u21" ? "national_u21_squad" : "national_squad", temp: 0.3, max: 2000 });
+      const sys = `Ты — главный тренер ${teamLabelSys} по футболу. Формируй состав строго по заданным квотам позиций (итого ровно ${count} игроков: ${posQuotaText}; позиции со значением 0 НЕ бери).
+ГЛАВНОЕ ПРАВИЛО ОТБОРА — СМОТРИ ПО РЕАЛЬНОЙ ИГРЕ И ОБЪЁМУ РАБОТЫ, А НЕ ТОЛЬКО НА СрОц (оценку):
+1. Оценка (СрОц) часто бывает завышена за 1–3 случайных матча или короткие выходы. Стабильный игрок основы с 8–12+ стартами и большим количеством минут важнее «пассажира» с 1–2 матчами.
+2. Оценивай объём черновой и полезной работы по позиции: для защитников и опорников — минуты в старте, отборы (Отб), сухие матчи, надёжность и победы команды; для полузащитников — отборы, фолы на нём, удары, xG, ассисты, объем движения; для нападающих — голы, ассисты, xG, удары, прессинг и давление; для вратарей — сейвы, сухие матчи и минимум пропущенных.
+3. Учитывай уровень лиги (РПЛ и зарубежные лиги выше ФНЛ/2-й лиги/Медиалиги), травмы/дисквалификации и российский статус.` + aiInstructionSuffix;
+      const prompt = `Сформируй ${stage === "final" ? `ИТОГОВЫЙ (основной) состав (ровно ${count} игроков)` : `РАСШИРЕННЫЙ состав (ровно ${count} игроков)`} ${teamLabelPrompt} строго по позициям (${posQuotaText}) из списка кандидатов:\n${candidates}\n\nВерни JSON: {"ids": ["id1", "id2", ...]}`;
+      const raw = await llm(sys, prompt, { json: true, task: teamType === "u21" ? "national_u21_squad" : "national_squad", temp: 0.3, max: 2200 });
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.ids)) {
         const validSet = new Set(sortedPool.map((p) => p.id));
         const seenIds = new Set<string>();
-        chosenIds = [];
         for (const id of parsed.ids) {
           if (typeof id === "string" && validSet.has(id) && !seenIds.has(id)) {
             seenIds.add(id);
-            chosenIds.push(id);
-            if (chosenIds.length >= count) break;
+            llmSuggestedIds.push(id);
           }
         }
       }
@@ -38185,34 +38360,75 @@ app.post("/api/admin/national/generate", admin, async (req, res) => {
       console.error("national/generate:", e.message);
     }
   }
-  if (chosenIds.length < Math.min(count, sortedPool.length)) {
-    const have = new Set(chosenIds);
-    const posQuota: Record<string, { poses: Set<string>; min: number }> = {
-      gk: { poses: new Set(["ВР"]), min: stage === "final" ? 3 : 4 },
-      def: { poses: new Set(["ЦЗ", "ЛЗ", "ПЗ", "ЛФЗ", "ПФЗ"]), min: stage === "final" ? 8 : 12 },
-      mid: { poses: new Set(["ОП", "ЦП", "ПП", "ЛП", "АП"]), min: stage === "final" ? 8 : 14 },
-      fwd: { poses: new Set(["ЦФ", "ПВ", "ЛВ", "СТ"]), min: stage === "final" ? 4 : 7 },
-    };
-    const byId = new Map(sortedPool.map((p) => [p.id, p]));
-    const countPos = (poses: Set<string>) => chosenIds.filter((id) => poses.has(String(byId.get(id)?.pos || ""))).length;
-    for (const qRule of Object.values(posQuota)) {
-      for (const p of sortedPool) {
-        if (chosenIds.length >= count) break;
-        if (countPos(qRule.poses) >= qRule.min) break;
-        if (!have.has(p.id) && qRule.poses.has(String(p.pos || ""))) {
-          chosenIds.push(p.id);
-          have.add(p.id);
-        }
-      }
+
+  // Строго приводим итоговый список к точным квотам по каждой позиции
+  const targetMax = Math.min(count, sortedPool.length);
+  const chosenIds: string[] = [];
+  const have = new Set<string>();
+  const posFilled: Record<string, number> = {};
+  for (const pos of NATIONAL_QUOTA_POSES) posFilled[pos] = 0;
+
+  // 1) Принимаем выборы ИИ, но не превышая квоту каждой позиции
+  for (const id of llmSuggestedIds) {
+    if (chosenIds.length >= targetMax) break;
+    const pObj = byId.get(id);
+    if (!pObj) continue;
+    const nPos = normNationalQuotaPos(pObj.pos);
+    if ((posFilled[nPos] || 0) < (posTargets[nPos] || 0)) {
+      chosenIds.push(id);
+      have.add(id);
+      posFilled[nPos] = (posFilled[nPos] || 0) + 1;
     }
+  }
+
+  // 2) Добираем недостающие квоты по точным позициям из отсортированного пула (по игре и объёму работы)
+  for (const qPos of NATIONAL_QUOTA_POSES) {
+    const need = posTargets[qPos] || 0;
     for (const p of sortedPool) {
-      if (chosenIds.length >= count) break;
-      if (!have.has(p.id)) {
+      if (chosenIds.length >= targetMax || (posFilled[qPos] || 0) >= need) break;
+      if (!have.has(p.id) && normNationalQuotaPos(p.pos) === qPos) {
         chosenIds.push(p.id);
         have.add(p.id);
+        posFilled[qPos] = (posFilled[qPos] || 0) + 1;
       }
     }
   }
+
+  // 3) Если в ограниченном пуле (например, на основном этапе из расширенного) не хватило игроков редкой позиции — берём по доп. позиции, затем по линии
+  for (const qPos of NATIONAL_QUOTA_POSES) {
+    const need = posTargets[qPos] || 0;
+    if ((posFilled[qPos] || 0) >= need || chosenIds.length >= targetMax) continue;
+    for (const p of sortedPool) {
+      if (chosenIds.length >= targetMax || (posFilled[qPos] || 0) >= need) break;
+      if (have.has(p.id)) continue;
+      const alts = typeof playerPositions === "function" ? playerPositions(p).map(normNationalQuotaPos) : [];
+      if (alts.includes(qPos)) {
+        chosenIds.push(p.id);
+        have.add(p.id);
+        posFilled[qPos] = (posFilled[qPos] || 0) + 1;
+      }
+    }
+    const lineGrp = nationalPosLineGroup(qPos);
+    for (const p of sortedPool) {
+      if (chosenIds.length >= targetMax || (posFilled[qPos] || 0) >= need) break;
+      if (have.has(p.id)) continue;
+      if (nationalPosLineGroup(p.pos) === lineGrp) {
+        chosenIds.push(p.id);
+        have.add(p.id);
+        posFilled[qPos] = (posFilled[qPos] || 0) + 1;
+      }
+    }
+  }
+
+  // 4) Финальный добор до целевого количества, если какая-то линия в пуле оказалась меньше квоты
+  for (const p of sortedPool) {
+    if (chosenIds.length >= targetMax) break;
+    if (!have.has(p.id)) {
+      chosenIds.push(p.id);
+      have.add(p.id);
+    }
+  }
+
   nt.current.stage = stage;
   nt.current[stage] = chosenIds;
   if (stage === "extended" && Array.isArray(nt.current.final)) {

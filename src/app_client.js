@@ -22250,6 +22250,18 @@ let NT_SORT = 'pos';
 let NT_SORT_DIR = 'asc';
 let NT_ADD_QUERY = '';
 let NT_PUB_TARGET = 'channel';
+let NT_POS_QUOTA_STAGE = null;
+const NT_POS_CONFIG_DRAFT = { main: {}, u21: {} };
+const NT_QUOTA_GROUPS = [
+  { label: 'Вратари', poses: ['ВР'] },
+  { label: 'Защита', poses: ['ЛЗ', 'ЦЗ', 'ПЗ'] },
+  { label: 'Полузащита', poses: ['ОП', 'ЛП', 'ЦП', 'ПП', 'АП'] },
+  { label: 'Атака', poses: ['ЛВ', 'ЦФ', 'ПВ'] }
+];
+const NT_QUOTA_DEFAULTS = {
+  extended: { ВР: 4, ЛЗ: 3, ЦЗ: 7, ПЗ: 3, ОП: 4, ЛП: 2, ЦП: 5, ПП: 2, АП: 3, ЛВ: 2, ЦФ: 3, ПВ: 2 },
+  final: { ВР: 3, ЛЗ: 2, ЦЗ: 4, ПЗ: 2, ОП: 2, ЛП: 1, ЦП: 3, ПП: 1, АП: 2, ЛВ: 2, ЦФ: 2, ПВ: 1 }
+};
 const NT_POS_ORDER = {
   ВР: 0,
   ЛЗ: 1, ЛФЗ: 2, ЦЗ: 3, ПЗ: 4, ПФЗ: 5,
@@ -22430,6 +22442,26 @@ async function pgNational(app, subTeam) {
     </div>`;
   };
 
+  const getNtPosConfig = (stKey) => {
+    const k = stKey === 'final' ? 'final' : 'extended';
+    const base = { ...(NT_QUOTA_DEFAULTS[k]), ...(cur.posConfig?.[k] || {}), ...(NT_POS_CONFIG_DRAFT[NT_TEAM]?.[k] || {}) };
+    const out = {};
+    for (const g of NT_QUOTA_GROUPS) {
+      for (const p of g.poses) out[p] = Math.max(0, Math.min(20, Math.round(Number(base[p]) || 0)));
+    }
+    return out;
+  };
+  const sumNtPosConfig = (cfg) => Object.values(cfg || {}).reduce((s, n) => s + (Number(n) || 0), 0);
+  const extCfg = getNtPosConfig('extended');
+  const finCfg = getNtPosConfig('final');
+  const extTargetTotal = sumNtPosConfig(extCfg) || 40;
+  const finTargetTotal = sumNtPosConfig(finCfg) || 25;
+  const quotaStage = (NT_POS_QUOTA_STAGE === 'extended' || NT_POS_QUOTA_STAGE === 'final')
+    ? NT_POS_QUOTA_STAGE
+    : activeStage;
+  const activeQuotaCfg = quotaStage === 'final' ? finCfg : extCfg;
+  const activeQuotaTotal = sumNtPosConfig(activeQuotaCfg);
+
   let body = '';
   if (NT_TAB === 'current') {
     body = `
@@ -22437,7 +22469,7 @@ async function pgNational(app, subTeam) {
         <div class="row sp" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
           <div>
             <h3 style="margin:0">${e(cur.title)}</h3>
-            <div class="small muted">${activeStage === 'final' ? `Основной состав (25 игроков, попадают в сборную) · В составе: ${activeList.length}` : `Расширенный состав (40 кандидатов) · В списке: ${activeList.length} · В основном составе: ${(cur.finalPlayers || []).length}`}${isU21 ? ' · Возрастной лимит: до 21 года' : ''}</div>
+            <div class="small muted">${activeStage === 'final' ? `Основной состав (попадают в сборную, план: ${finTargetTotal}) · В составе: ${activeList.length}` : `Расширенный состав (кандидаты, план: ${extTargetTotal}) · В списке: ${activeList.length} · В основном составе: ${(cur.finalPlayers || []).length}`}${isU21 ? ' · Возрастной лимит: до 21 года' : ''}</div>
           </div>
           <div class="row" style="gap:6px;flex-wrap:wrap">
             <button class="btn ${activeStage === 'extended' ? '' : 'alt'} sm" data-nt-stage="extended">Расширенный состав (${(cur.extendedPlayers || []).length})</button>
@@ -22466,9 +22498,37 @@ async function pgNational(app, subTeam) {
         <h3 style="margin:0 0 10px">${isU21 ? 'Управление молодёжной сборной U21 (Админ)' : 'Управление сборной (Админ)'}</h3>
         <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px">
           <input id="nt_title" value="${e(cur.title)}" placeholder="Название паузы (например: Ноябрьский сбор 2026)" style="flex:1;min-width:240px">
-          <button class="btn" id="nt_gen_ext">Сформировать расширенный (40) ИИ</button>
-          <button class="btn" id="nt_gen_fin">Сформировать основной (25) ИИ</button>
+          <button class="btn" id="nt_gen_ext">Сформировать расширенный (${extTargetTotal}) ИИ</button>
+          <button class="btn" id="nt_gen_fin">Сформировать основной (${finTargetTotal}) ИИ</button>
           <button class="btn alt" id="nt_arch_btn">В архив</button>
+        </div>
+        <div style="margin-bottom:12px;padding:10px 12px;background:var(--soft);border:1px solid var(--border,rgba(148,163,184,0.28));border-radius:8px">
+          <div class="row sp" style="gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+            <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+              <span class="small" style="font-weight:700">🎯 Игроков на позицию:</span>
+              <button type="button" class="btn ${quotaStage === 'extended' ? '' : 'alt'} sm" data-nt-qstage="extended">Расширенный (${extTargetTotal})</button>
+              <button type="button" class="btn ${quotaStage === 'final' ? '' : 'alt'} sm" data-nt-qstage="final">Основной (${finTargetTotal})</button>
+            </div>
+            <div class="row" style="gap:8px;align-items:center">
+              <span class="small muted">Итого: <b id="nt_pos_total">${activeQuotaTotal}</b></span>
+              <button type="button" class="btn alt sm" id="nt_pos_reset">Сбросить (${quotaStage === 'final' ? 25 : 40})</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+            ${NT_QUOTA_GROUPS.map(grp => `
+              <div style="display:flex;flex-direction:column;gap:4px">
+                <span class="small muted" style="font-size:11px;font-weight:600">${grp.label}</span>
+                <div style="display:flex;gap:5px;flex-wrap:wrap">
+                  ${grp.poses.map(pos => `
+                    <label style="display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;font-weight:600">
+                      <span>${pos}</span>
+                      <input type="number" min="0" max="20" step="1" data-nt-pos-input="${pos}" value="${activeQuotaCfg[pos]}" style="width:48px;padding:4px 5px;text-align:center;font-size:12.5px">
+                    </label>
+                  `).join('')}
+                </div>
+              </div>
+            `).join('')}
+          </div>
         </div>
         <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding:10px 12px;background:rgba(2,132,199,0.08);border:1px solid rgba(2,132,199,0.28);border-radius:8px">
           <span class="small" style="font-weight:700;color:#0369a1">📢 Публикация состава в Telegram:</span>
@@ -22594,6 +22654,7 @@ async function pgNational(app, subTeam) {
     if (NT_TEAM === next) return;
     NT_TEAM = next;
     NT_VIEW_STAGE = null;
+    NT_POS_QUOTA_STAGE = null;
     NT_ADD_QUERY = '';
     const targetHash = next === 'u21' ? '#/national/u21' : '#/national';
     if (location.hash !== targetHash) history.replaceState(null, '', targetHash);
@@ -22603,19 +22664,61 @@ async function pgNational(app, subTeam) {
   app.querySelectorAll('[data-nt-stage]').forEach(b => b.onclick = async () => {
     const nextStage = b.dataset.ntStage === 'final' ? 'final' : 'extended';
     NT_VIEW_STAGE = nextStage;
+    NT_POS_QUOTA_STAGE = nextStage;
     if (isAdmin) {
       await act(() => api('/admin/national/squad', { team: NT_TEAM, action: 'stage', stage: nextStage }));
     }
     pgNational(app);
   });
+  const syncPosQuotaDisplay = () => {
+    const cfg = { ...(NT_QUOTA_DEFAULTS[quotaStage]), ...(NT_POS_CONFIG_DRAFT[NT_TEAM]?.[quotaStage] || getNtPosConfig(quotaStage)) };
+    let tot = 0;
+    app.querySelectorAll('[data-nt-pos-input]').forEach(inp => {
+      const pos = inp.dataset.ntPosInput;
+      const val = Math.max(0, Math.min(20, Math.round(Number(inp.value) || 0)));
+      cfg[pos] = val;
+      tot += val;
+    });
+    NT_POS_CONFIG_DRAFT[NT_TEAM] ||= {};
+    NT_POS_CONFIG_DRAFT[NT_TEAM][quotaStage] = cfg;
+    if ($('#nt_pos_total')) $('#nt_pos_total').textContent = String(tot);
+    const qBtn = app.querySelector(`[data-nt-qstage="${quotaStage}"]`);
+    if (qBtn) qBtn.textContent = (quotaStage === 'final' ? 'Основной' : 'Расширенный') + ` (${tot})`;
+    const genBtn = quotaStage === 'final' ? $('#nt_gen_fin') : $('#nt_gen_ext');
+    if (genBtn) genBtn.textContent = (quotaStage === 'final' ? `Сформировать основной (${tot}) ИИ` : `Сформировать расширенный (${tot}) ИИ`);
+  };
+  app.querySelectorAll('[data-nt-pos-input]').forEach(inp => {
+    inp.oninput = syncPosQuotaDisplay;
+    inp.onchange = () => {
+      inp.value = String(Math.max(0, Math.min(20, Math.round(Number(inp.value) || 0))));
+      syncPosQuotaDisplay();
+    };
+  });
+  app.querySelectorAll('[data-nt-qstage]').forEach(b => {
+    b.onclick = () => {
+      NT_POS_QUOTA_STAGE = b.dataset.ntQstage === 'final' ? 'final' : 'extended';
+      pgNational(app);
+    };
+  });
+  if ($('#nt_pos_reset')) $('#nt_pos_reset').onclick = () => {
+    NT_POS_CONFIG_DRAFT[NT_TEAM] ||= {};
+    NT_POS_CONFIG_DRAFT[NT_TEAM][quotaStage] = { ...NT_QUOTA_DEFAULTS[quotaStage] };
+    pgNational(app);
+  };
   if ($('#nt_gen_ext')) $('#nt_gen_ext').onclick = async () => {
     NT_VIEW_STAGE = 'extended';
-    const r = await act(() => api('/admin/national/generate', { team: NT_TEAM, stage: 'extended', title: $('#nt_title')?.value || '' }), 'Расширенный состав (40) сформирован');
+    NT_POS_QUOTA_STAGE = 'extended';
+    const posCounts = getNtPosConfig('extended');
+    const total = sumNtPosConfig(posCounts) || 40;
+    const r = await act(() => api('/admin/national/generate', { team: NT_TEAM, stage: 'extended', title: $('#nt_title')?.value || '', posCounts }), `Расширенный состав (${total}) сформирован`);
     if (r) pgNational(app);
   };
   if ($('#nt_gen_fin')) $('#nt_gen_fin').onclick = async () => {
     NT_VIEW_STAGE = 'final';
-    const r = await act(() => api('/admin/national/generate', { team: NT_TEAM, stage: 'final', title: $('#nt_title')?.value || '' }), 'Основной состав (25) сформирован');
+    NT_POS_QUOTA_STAGE = 'final';
+    const posCounts = getNtPosConfig('final');
+    const total = sumNtPosConfig(posCounts) || 25;
+    const r = await act(() => api('/admin/national/generate', { team: NT_TEAM, stage: 'final', title: $('#nt_title')?.value || '', posCounts }), `Основной состав (${total}) сформирован`);
     if (r) pgNational(app);
   };
   if ($('#nt_pub_target')) $('#nt_pub_target').onchange = (ev) => {
