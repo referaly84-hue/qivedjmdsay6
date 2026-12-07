@@ -15930,6 +15930,7 @@ async function pgAdmin(app) {
       <div class="row sp" style="flex-wrap:wrap;gap:8px">
         <h3>Команды и логотипы (${shownTeams.length} из ${T.length})</h3>
         <span class="row" style="gap:8px;flex-wrap:wrap">
+          <button class="btn" id="imp_tm" style="background:#0f766e;color:#fff">🌐 Состав с Transfermarkt</button>
           <button class="btn alt" id="impsq">📥 Импорт составов из файла</button>
           <button class="btn" id="addt_eu" style="background:#4338ca;color:#fff">+ 🌍 Клуб Европы / свой</button>
           <button class="btn" id="addt">+ Новая команда</button>
@@ -15953,7 +15954,7 @@ async function pgAdmin(app) {
         <td class="l">${t.code ? `<span class="code" data-cp="${t.code}" style="cursor:pointer" title="Скопировать">${t.code}</span>` : '<span class="muted">—</span>'}</td>
         <td><b>${t.roster ?? t.squad}</b></td>
         <td>${t.comp === 'europe' ? `<b>${t.squad}</b> <span class="muted small">в заявке</span>` : `<b>${t.squad}/28</b> ${t.submitted ? '<span class="tag" style="background:#dcfce7;color:#166534;font-size:11px">подана</span>' : (t.hasOwner ? '<span class="muted small">черновик</span>' : '<span class="tag sm" style="background:#eff6ff;color:#1d4ed8;font-size:11px">авто ИИ</span>')}`}</td>
-        <td class="l" style="white-space:nowrap"><button class="btn sm" data-populate-club="${t.id}" style="background:#0f766e;color:#fff" title="Наполнить клуб: создать игроков или переместить из других клубов/Европы">👥 Наполнить</button> <button class="btn alt sm" data-club-squad="${t.id}" title="Открыть состав и аренды клуба">Состав</button> <button class="btn alt sm" data-te="${t.id}">Изменить</button> <button class="btn alt sm" data-im="${t.id}">Загрузить</button></td>
+        <td class="l" style="white-space:nowrap"><button class="btn sm" data-tm-team="${t.id}" style="background:#0f766e;color:#fff" title="Подтянуть актуальный состав с Transfermarkt">🌐 ТМ</button> <button class="btn alt sm" data-populate-club="${t.id}" title="Наполнить клуб: создать игроков или переместить из других клубов/Европы">👥 Наполнить</button> <button class="btn alt sm" data-club-squad="${t.id}" title="Открыть состав и аренды клуба">Состав</button> <button class="btn alt sm" data-te="${t.id}">Изменить</button> <button class="btn alt sm" data-im="${t.id}">Загрузить</button></td>
       </tr>`).join('') || '<tr><td colspan="8" class="empty">В этом разделе пока нет клубов. Нажмите «+ 🌍 Клуб Европы / свой», чтобы создать свой клуб.</td></tr>'}</tbody></table></div>
     </div>`;
 
@@ -16326,6 +16327,246 @@ async function pgAdmin(app) {
           ev.target.disabled = false;
         };
       });
+    });
+
+    const openTransfermarktModal = (prefillTeam = null) => {
+      const compChoices = (S.st?.comps || []).filter(c => c.type === 'league' || c.type === 'abroad');
+      let parsedData = null;
+      let checkedSet = new Set();
+
+      modal(`<div style="max-width:860px">
+        <div class="row sp" style="margin-bottom:8px">
+          <h3 style="margin:0">🌐 Парсер состава с Transfermarkt</h3>
+          <button type="button" class="btn alt sm" id="tm_close">✕ Закрыть</button>
+        </div>
+        <p class="small muted" style="margin:0 0 10px">Введите название клуба (и при желании лигу, страну или ссылку Transfermarkt) — система подтянет актуальную заявку, номера, позиции, даты рождения и гражданство для проверки перед импортом.</p>
+
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <div style="flex:1.4;min-width:210px">
+            <label>Название клуба</label>
+            <input id="tm_club" value="${e(prefillTeam?.name || '')}" placeholder="Например: Зенит, ЦСКА, Реал Мадрид, Арсенал">
+          </div>
+          <div style="flex:1.2;min-width:200px">
+            <label>Куда загрузить</label>
+            <select id="tm_target">
+              <option value="__new__" ${!prefillTeam ? 'selected' : ''}>➕ Создать новый клуб (или найти по названию)</option>
+              ${T.map(x => `<option value="${e(x.id)}" ${prefillTeam?.id === x.id ? 'selected' : ''}>${e(x.name)} (${x.comp === 'europe' ? 'Европа' : e(compName(x.comp))})</option>`).join('')}
+            </select>
+          </div>
+          <div id="tm_comp_wrap" style="flex:1;min-width:170px;display:${prefillTeam ? 'none' : 'block'}">
+            <label>Лига нового клуба</label>
+            <select id="tm_comp">
+              <option value="europe" selected>🌍 Европа / свой</option>
+              ${compChoices.filter(c => c.id !== 'europe').map(c => `<option value="${e(c.id)}">${e(c.name)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">
+          <div style="flex:1;min-width:210px">
+            <label>Дополнительные данные (страна, лига, сезон)</label>
+            <input id="tm_hint" value="${e(prefillTeam ? [prefillTeam.country, prefillTeam.city].filter(Boolean).join(', ') : '')}" placeholder="Например: Россия РПЛ 2025/26 или Испания Ла Лига">
+          </div>
+          <div style="flex:1.2;min-width:220px">
+            <label>Ссылка на Transfermarkt (необязательно)</label>
+            <input id="tm_url" placeholder="https://www.transfermarkt.world/.../kader/verein/...">
+          </div>
+        </div>
+
+        <div class="row" style="gap:8px;margin:10px 0">
+          <button type="button" class="btn" id="tm_parse_btn" style="background:#0f766e;color:#fff">🔍 Загрузить состав с Transfermarkt</button>
+          <span id="tm_status" class="small muted"></span>
+        </div>
+
+        <div id="tm_preview" style="display:none;margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+          <div id="tm_club_meta" class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px"></div>
+          <div class="row sp" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <div class="row" style="gap:10px;flex-wrap:wrap">
+              <label class="small" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" id="tm_reg" checked style="width:auto"> Включить в заявку</label>
+              <label class="small" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" id="tm_replace" style="width:auto"> Убрать отсутствующих из клуба</label>
+              <label class="small" id="tm_coach_wrap" style="display:none;align-items:center;gap:5px;cursor:pointer;margin:0"><input type="checkbox" id="tm_coach_chk" checked style="width:auto"> <span id="tm_coach_lbl"></span></label>
+            </div>
+            <div class="row" style="gap:6px">
+              <button type="button" class="btn alt sm" id="tm_sel_all">Выбрать всех</button>
+              <button type="button" class="btn alt sm" id="tm_sel_none">Снять</button>
+            </div>
+          </div>
+          <div id="tm_tbl_wrap" style="max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:8px"></div>
+          <div class="row sp" style="margin-top:12px;gap:8px">
+            <span id="tm_cnt_lbl" class="small muted"></span>
+            <button type="button" class="btn" id="tm_apply_btn" style="background:#15803d;color:#fff">✅ Импортировать выбранных</button>
+          </div>
+        </div>
+      </div>`, m => {
+        m.querySelector('#tm_close').onclick = () => m.remove();
+        const targetSel = m.querySelector('#tm_target');
+        const compWrap = m.querySelector('#tm_comp_wrap');
+        const clubInp = m.querySelector('#tm_club');
+        targetSel.onchange = () => {
+          const isNew = targetSel.value === '__new__';
+          compWrap.style.display = isNew ? 'block' : 'none';
+          if (!isNew) {
+            const tm = T.find(x => x.id === targetSel.value);
+            if (tm && !clubInp.value.trim()) clubInp.value = tm.name;
+          }
+        };
+
+        const updateCount = () => {
+          const cntLbl = m.querySelector('#tm_cnt_lbl');
+          const applyBtn = m.querySelector('#tm_apply_btn');
+          const total = parsedData?.players?.length || 0;
+          const sel = checkedSet.size;
+          if (cntLbl) cntLbl.textContent = `Выбрано игроков: ${sel} из ${total}`;
+          if (applyBtn) {
+            applyBtn.disabled = sel === 0;
+            applyBtn.textContent = `✅ Импортировать выбранных (${sel})`;
+          }
+        };
+
+        const renderTable = () => {
+          const wrap = m.querySelector('#tm_tbl_wrap');
+          if (!wrap || !parsedData) return;
+          const rows = parsedData.players || [];
+          wrap.innerHTML = `<table style="margin:0"><thead><tr>
+            <th style="width:32px">✓</th>
+            <th>№</th>
+            <th class="l">Игрок</th>
+            <th class="l">Поз.</th>
+            <th>Дата рожд.</th>
+            <th class="l">Гражданство</th>
+            <th class="l">База</th>
+          </tr></thead><tbody>${rows.map((p, idx) => `<tr>
+            <td><input type="checkbox" data-tm-idx="${idx}" ${checkedSet.has(idx) ? 'checked' : ''} style="width:auto"></td>
+            <td><input type="number" min="1" max="99" data-tm-num="${idx}" value="${p.number ?? ''}" style="width:52px;padding:3px 5px;font-size:12px;text-align:center"></td>
+            <td class="l"><input data-tm-name="${idx}" value="${e(p.name)}" style="min-width:160px;padding:3px 6px;font-size:12.5px"></td>
+            <td class="l"><select data-tm-pos="${idx}" style="width:74px;padding:3px 4px;font-size:12px">${CLIENT_POSES.map(pos => `<option value="${pos}" ${p.pos === pos ? 'selected' : ''}>${pos}</option>`).join('')}</select></td>
+            <td><input data-tm-born="${idx}" value="${e(p.born || '')}" placeholder="ГГГГ-ММ-ДД" style="width:100px;padding:3px 5px;font-size:12px"></td>
+            <td class="l"><input data-tm-nation="${idx}" value="${e(p.nation || '')}" style="width:110px;padding:3px 6px;font-size:12px"></td>
+            <td class="l small">${p.existsInDb ? `<span class="tag sm" style="background:#fef3c7;color:#92400e">${e(p.existingTeam || 'в базе')}</span>` : `<span class="tag sm" style="background:#dcfce7;color:#166534">новый</span>`}</td>
+          </tr>`).join('')}</tbody></table>`;
+
+          wrap.querySelectorAll('[data-tm-idx]').forEach(cb => {
+            cb.onchange = () => {
+              const i = Number(cb.dataset.tmIdx);
+              if (cb.checked) checkedSet.add(i); else checkedSet.delete(i);
+              updateCount();
+            };
+          });
+          wrap.querySelectorAll('[data-tm-num]').forEach(inp => {
+            inp.oninput = () => { const v = parseInt(inp.value, 10); parsedData.players[Number(inp.dataset.tmNum)].number = Number.isFinite(v) ? v : null; };
+          });
+          wrap.querySelectorAll('[data-tm-name]').forEach(inp => {
+            inp.oninput = () => { parsedData.players[Number(inp.dataset.tmName)].name = inp.value; };
+          });
+          wrap.querySelectorAll('[data-tm-pos]').forEach(sel => {
+            sel.onchange = () => { parsedData.players[Number(sel.dataset.tmPos)].pos = sel.value; };
+          });
+          wrap.querySelectorAll('[data-tm-born]').forEach(inp => {
+            inp.oninput = () => { parsedData.players[Number(inp.dataset.tmBorn)].born = inp.value; };
+          });
+          wrap.querySelectorAll('[data-tm-nation]').forEach(inp => {
+            inp.oninput = () => { parsedData.players[Number(inp.dataset.tmNation)].nation = inp.value; };
+          });
+          updateCount();
+        };
+
+        m.querySelector('#tm_sel_all').onclick = () => {
+          if (!parsedData) return;
+          parsedData.players.forEach((_, i) => checkedSet.add(i));
+          renderTable();
+        };
+        m.querySelector('#tm_sel_none').onclick = () => {
+          checkedSet.clear();
+          renderTable();
+        };
+
+        m.querySelector('#tm_parse_btn').onclick = async () => {
+          const btn = m.querySelector('#tm_parse_btn');
+          const status = m.querySelector('#tm_status');
+          const tidVal = targetSel.value;
+          const clubName = clubInp.value.trim();
+          const urlVal = m.querySelector('#tm_url').value.trim();
+          const hintVal = m.querySelector('#tm_hint').value.trim();
+          if (!clubName && !urlVal && tidVal === '__new__') {
+            return toast('Введите название клуба или ссылку Transfermarkt', true);
+          }
+          btn.disabled = true;
+          btn.textContent = '⏳ Ищу состав…';
+          status.textContent = 'Обращаюсь к Transfermarkt и проверяю заявку…';
+          try {
+            const r = await api('/admin/transfermarkt/parse', {
+              teamId: tidVal !== '__new__' ? tidVal : undefined,
+              clubName,
+              hint: hintVal,
+              url: urlVal
+            });
+            parsedData = r;
+            checkedSet = new Set((r.players || []).map((_, i) => i));
+            const ci = r.clubInfo || {};
+            if (ci.name && !clubInp.value.trim()) clubInp.value = ci.name;
+            const metaBox = m.querySelector('#tm_club_meta');
+            metaBox.innerHTML = `<div style="flex:1;min-width:220px"><b>${e(ci.name || clubName)}</b> <span class="tag sm" style="background:#ecfdf5;color:#065f46">${e(r.source === 'transfermarkt_html' ? 'HTML Transfermarkt' : 'Поиск Transfermarkt')}</span><div class="small muted">${e(r.sourceNote || '')}</div></div>
+              <div class="small muted">${[ci.country ? '🌍 ' + ci.country : '', ci.city ? '🏙️ ' + ci.city : '', ci.stadium ? '🏟️ ' + ci.stadium : ''].filter(Boolean).map(e).join(' · ')}</div>`;
+            const coachWrap = m.querySelector('#tm_coach_wrap');
+            const coachLbl = m.querySelector('#tm_coach_lbl');
+            if (ci.coachName) {
+              coachWrap.style.display = 'inline-flex';
+              coachLbl.textContent = `Гл. тренер: ${ci.coachName}`;
+            } else {
+              coachWrap.style.display = 'none';
+            }
+            m.querySelector('#tm_preview').style.display = 'block';
+            renderTable();
+            status.textContent = `Найдено игроков: ${(r.players || []).length}`;
+          } catch (err) {
+            status.textContent = '';
+            toast(err?.message || 'Не удалось загрузить состав', true);
+          } finally {
+            btn.disabled = false;
+            btn.textContent = '🔍 Загрузить состав с Transfermarkt';
+          }
+        };
+
+        m.querySelector('#tm_apply_btn').onclick = async () => {
+          if (!parsedData) return;
+          const selected = (parsedData.players || []).filter((_, i) => checkedSet.has(i));
+          if (!selected.length) return toast('Выберите хотя бы одного игрока', true);
+          const tidVal = targetSel.value;
+          const ci = parsedData.clubInfo || {};
+          const btn = m.querySelector('#tm_apply_btn');
+          btn.disabled = true;
+          const r = await act(() => api('/admin/transfermarkt/apply', {
+            teamId: tidVal !== '__new__' ? tidVal : undefined,
+            forceCreate: tidVal === '__new__',
+            clubName: clubInp.value.trim() || ci.name,
+            comp: m.querySelector('#tm_comp')?.value || 'europe',
+            country: ci.country || '',
+            city: ci.city || '',
+            stadium: ci.stadium || '',
+            coachName: m.querySelector('#tm_coach_chk')?.checked ? (ci.coachName || '') : '',
+            applyCoach: !!m.querySelector('#tm_coach_chk')?.checked && !!ci.coachName,
+            register: !!m.querySelector('#tm_reg')?.checked,
+            replace: !!m.querySelector('#tm_replace')?.checked,
+            players: selected
+          }), res => {
+            const st = res.stats || {};
+            return `«${res.team?.name}»: новых ${st.added || 0}, обн. ${st.updated || 0}, переведено ${st.moved || 0}${st.registered ? `, в заявке +${st.registered}` : ''}`;
+          });
+          if (r) {
+            m.remove();
+            re();
+          } else {
+            btn.disabled = false;
+          }
+        };
+      });
+    };
+
+    const impTmBtn = $('#imp_tm');
+    if (impTmBtn) impTmBtn.onclick = () => openTransfermarktModal(null);
+    ab.querySelectorAll('[data-tm-team]').forEach(b => b.onclick = () => {
+      const t = T.find(x => x.id === b.dataset.tmTeam);
+      if (t) openTransfermarktModal(t);
     });
   }
   else if (AT === 'participants') {

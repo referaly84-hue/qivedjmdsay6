@@ -401,7 +401,7 @@ async function openStadiumModal(idOrTeamOrName: string, fallbackTeam?: any) {
 
       ${st.photo ? `
         <div class="stad-pass-photo">
-          <img src="${esc(st.photo)}" alt="${esc(st.name)}" onerror="this.parentElement.remove()">
+          <img src="${esc(st.photo)}" alt="${esc(st.name)}" referrerpolicy="no-referrer" onerror="if(this.parentElement)this.parentElement.remove()">
         </div>
       ` : ""}
 
@@ -544,7 +544,7 @@ function openAdminStadiumEditorModal(stadiumOrNull: any, allTeams: any[], onSave
   ensureStadiumsStyles();
   const app = getApp();
   if (!app) return;
-  const { api, act, modal, compName } = app;
+  const { api, act, toast, modal, compName } = app;
   const st = stadiumOrNull;
   const isNew = !st;
 
@@ -652,11 +652,15 @@ function openAdminStadiumEditorModal(stadiumOrNull: any, allTeams: any[], onSave
 
       <div class="row" style="gap:12px;align-items:flex-end;margin-top:10px;flex-wrap:wrap">
         <div style="flex:1;min-width:240px">
-          <label>Фотография арены (путь /assets/... или URL)</label>
-          <input id="se_photo" value="${esc(st?.photo || "")}" placeholder="/assets/aistudio/... или https://...">
+          <label>Фотография арены (путь /assets/..., /uploads/... или URL)</label>
+          <div class="row" style="gap:6px">
+            <input id="se_photo" value="${esc(st?.photo || "")}" placeholder="/assets/aistudio/... или https://..." style="flex:1">
+            <button type="button" class="btn alt sm" id="se_find_photo" style="white-space:nowrap">🔍 Найти фото</button>
+          </div>
+          <div id="se_photo_cands" class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"></div>
         </div>
         <div id="se_photo_prev" style="width:128px;height:72px;border-radius:8px;border:1px solid var(--line);overflow:hidden;background:#f8faf9;display:${st?.photo ? "block" : "none"};flex-shrink:0">
-          ${st?.photo ? `<img src="${esc(st.photo)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.parentElement.style.display='none'">` : ""}
+          ${st?.photo ? `<img src="${esc(st.photo)}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;display:block" onerror="if(this.parentElement)this.parentElement.style.display='none'">` : ""}
         </div>
       </div>
 
@@ -721,15 +725,68 @@ function openAdminStadiumEditorModal(stadiumOrNull: any, allTeams: any[], onSave
 
       const photoInp = mEl.querySelector("#se_photo") as HTMLInputElement | null;
       const photoPrev = mEl.querySelector("#se_photo_prev") as HTMLElement | null;
+      const syncPhotoPrev = (val: string) => {
+        if (!photoPrev) return;
+        const clean = val.trim();
+        if (!clean) {
+          photoPrev.style.display = "none";
+          photoPrev.innerHTML = "";
+        } else {
+          photoPrev.style.display = "block";
+          photoPrev.innerHTML = `<img src="${esc(clean)}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;display:block" onerror="if(this.parentElement)this.parentElement.style.display='none'">`;
+        }
+      };
       if (photoInp && photoPrev) {
-        photoInp.oninput = () => {
-          const val = photoInp.value.trim();
-          if (!val) {
-            photoPrev.style.display = "none";
-            photoPrev.innerHTML = "";
-          } else {
-            photoPrev.style.display = "block";
-            photoPrev.innerHTML = `<img src="${esc(val)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.parentElement.style.display='none'">`;
+        photoInp.oninput = () => syncPhotoPrev(photoInp.value);
+      }
+      const findPhotoBtn = mEl.querySelector("#se_find_photo") as HTMLButtonElement | null;
+      const candsBox = mEl.querySelector("#se_photo_cands") as HTMLElement | null;
+      if (findPhotoBtn) {
+        findPhotoBtn.onclick = async () => {
+          const nameVal = (mEl.querySelector("#se_name") as HTMLInputElement)?.value || "";
+          const cityVal = (mEl.querySelector("#se_city") as HTMLInputElement)?.value || "";
+          const countryVal = (mEl.querySelector("#se_country") as HTMLInputElement)?.value || "";
+          findPhotoBtn.disabled = true;
+          findPhotoBtn.textContent = "⏳ Ищу…";
+          try {
+            const res = await api("/admin/stadium/find-photo", {
+              stadiumId: st?.id || undefined,
+              name: nameVal,
+              city: cityVal,
+              country: countryVal,
+              teamName: prefillTeam?.name || undefined
+            });
+            const cands: any[] = Array.isArray(res?.candidates) ? res.candidates : [];
+            if (!cands.length) {
+              toast(res?.message || "Фото не найдено", true);
+              if (candsBox) candsBox.innerHTML = "";
+            } else {
+              const firstUrl = res.bestUrl || cands[0].url;
+              if (photoInp) photoInp.value = firstUrl;
+              syncPhotoPrev(firstUrl);
+              if (candsBox) {
+                candsBox.innerHTML = cands.slice(0, 5).map((c) => `
+                  <button type="button" data-pick-photo="${esc(c.url)}" title="${esc(c.title || c.source)}" style="padding:0;border:2px solid ${c.url === firstUrl ? "var(--green)" : "var(--line)"};border-radius:6px;overflow:hidden;width:64px;height:38px;cursor:pointer;background:#f8faf9">
+                    <img src="${esc(c.thumbUrl || c.url)}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;display:block">
+                  </button>
+                `).join("");
+                candsBox.querySelectorAll("[data-pick-photo]").forEach((btnEl) => {
+                  btnEl.addEventListener("click", () => {
+                    const u = (btnEl as HTMLElement).dataset.pickPhoto || "";
+                    if (photoInp) photoInp.value = u;
+                    syncPhotoPrev(u);
+                    candsBox.querySelectorAll("[data-pick-photo]").forEach((b) => {
+                      (b as HTMLElement).style.borderColor = (b as HTMLElement).dataset.pickPhoto === u ? "var(--green)" : "var(--line)";
+                    });
+                  });
+                });
+              }
+            }
+          } catch (err: any) {
+            toast(err?.message || "Ошибка поиска фото", true);
+          } finally {
+            findPhotoBtn.disabled = false;
+            findPhotoBtn.textContent = "🔍 Найти фото";
           }
         };
       }
@@ -932,7 +989,7 @@ async function renderStadiumsPage(appEl: HTMLElement, stadiumIdParam?: string) {
             <button type="button" class="stad-card" data-open-stad-row="${esc(s.id)}">
               <div class="stad-card-media">
                 ${s.photo
-                  ? `<img src="${esc(s.photo)}" alt="${esc(s.name)}" loading="lazy" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex'"><div class="stad-card-media-empty" style="display:none"><span>🏟️</span><span>${esc(s.city || s.name)}</span></div>`
+                  ? `<img src="${esc(s.photo)}" alt="${esc(s.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='flex'"><div class="stad-card-media-empty" style="display:none"><span>🏟️</span><span>${esc(s.city || s.name)}</span></div>`
                   : `<div class="stad-card-media-empty"><span>🏟️</span><span>${esc(s.city || s.name)}</span></div>`}
               </div>
               <div class="stad-card-body">
@@ -1028,6 +1085,7 @@ async function renderStadiumsPage(appEl: HTMLElement, stadiumIdParam?: string) {
           <div class="row" style="gap:6px">
             <button type="button" class="btn sm ${STAD_UI.view === "cards" ? "" : "alt"}" id="sf_view_cards">🗂️ Карточки</button>
             <button type="button" class="btn sm ${STAD_UI.view === "table" ? "" : "alt"}" id="sf_view_table">📋 Таблица</button>
+            ${isAdmin && allStadiums.some((s: any) => !s.photo) ? `<button type="button" class="btn sm" id="sf_admin_autophoto" style="background:#0f766e;color:#fff">📸 Авто-фото (${allStadiums.filter((s: any) => !s.photo).length})</button>` : ""}
             ${isAdmin ? `<button type="button" class="btn sm" id="sf_admin_add" style="background:#0d2f21;color:#f0c419">+ Добавить</button>` : ""}
           </div>
         </div>
@@ -1071,6 +1129,19 @@ async function renderStadiumsPage(appEl: HTMLElement, stadiumIdParam?: string) {
   appEl.querySelector("#sf_admin_add")?.addEventListener("click", () => {
     openAdminStadiumEditorModal(null, S?.st?.teams || [], () => renderStadiumsPage(appEl));
   });
+  appEl.querySelector("#sf_admin_autophoto")?.addEventListener("click", async (ev: any) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = "⏳ Подбираю фото…";
+    try {
+      const r = await api("/admin/stadiums/auto-photos", { overwrite: false });
+      app.toast?.(`Загружено фото стадионов: ${r.updatedCount || 0} из ${r.totalChecked || 0}`);
+      renderStadiumsPage(appEl);
+    } catch (err: any) {
+      app.toast?.(err?.message || "Ошибка автоподбора фото", true);
+      btn.disabled = false;
+    }
+  });
 
   appEl.querySelector("#stad_sub_peoples")?.addEventListener("click", () => {
     location.hash = "#/stadiums/peoples";
@@ -1085,7 +1156,7 @@ async function renderAdminStadiumsTab(ab: HTMLElement, ov: any, onRefreshAdmin: 
   ensureStadiumsStyles();
   const app = getApp();
   if (!app) return;
-  const { api } = app;
+  const { api, toast } = app;
   ab.innerHTML = `<div class="panel"><div class="empty">Загрузка реестра стадионов…</div></div>`;
 
   let data: any;
@@ -1186,6 +1257,8 @@ async function renderAdminStadiumsTab(ab: HTMLElement, ov: any, onRefreshAdmin: 
     });
   };
 
+  const missingPhotoCount = allStadiums.filter((s) => !s.photo).length;
+
   ab.innerHTML = `
     <div id="adm_stadiums_season_tickets_host" style="margin-bottom:14px"></div>
     <div class="panel">
@@ -1194,7 +1267,13 @@ async function renderAdminStadiumsTab(ab: HTMLElement, ov: any, onRefreshAdmin: 
           <h3 style="margin:0">🏟️ Стадионы и домашние арены (${allStadiums.length})</h3>
           <div class="small muted">Полный справочник стадионов с привязкой к клубам, вместимостью, типом газона и характеристиками для паспортов и погоды.</div>
         </div>
-        <button type="button" class="btn" id="adm_stad_add">+ Добавить стадион</button>
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+          <label class="small" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0" title="Перезаписать даже у тех стадионов, где фото уже есть">
+            <input type="checkbox" id="adm_stad_photo_over" style="width:auto"> Обновить все
+          </label>
+          <button type="button" class="btn alt" id="adm_stad_auto_photos" style="background:#0f766e;color:#fff;border-color:#0f766e">📸 Авто-фото (${missingPhotoCount > 0 ? `без фото: ${missingPhotoCount}` : `все: ${allStadiums.length}`})</button>
+          <button type="button" class="btn" id="adm_stad_add">+ Добавить стадион</button>
+        </div>
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px">
         <input id="adm_stad_q" value="${esc(ADM_STAD_UI.q)}" placeholder="🔍 Поиск по арене, городу или клубу…" style="flex:2;min-width:210px">
@@ -1232,6 +1311,24 @@ async function renderAdminStadiumsTab(ab: HTMLElement, ov: any, onRefreshAdmin: 
 
   ab.querySelector("#adm_stad_add")?.addEventListener("click", () => {
     openAdminStadiumEditorModal(null, allTeams, () => onRefreshAdmin());
+  });
+  ab.querySelector("#adm_stad_auto_photos")?.addEventListener("click", async (ev: any) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const overwrite = !!(ab.querySelector("#adm_stad_photo_over") as HTMLInputElement)?.checked;
+    const origTxt = btn.textContent || "📸 Авто-фото";
+    btn.disabled = true;
+    btn.textContent = "⏳ Подбираю фото…";
+    try {
+      const res = await api("/admin/stadiums/auto-photos", { overwrite });
+      const msg = `Фото стадионов: загружено ${res.updatedCount || 0} из ${res.totalChecked || 0}` +
+        (res.skippedCount ? ` (не найдено: ${res.skippedCount})` : "");
+      toast(msg);
+      onRefreshAdmin();
+    } catch (err: any) {
+      toast(err?.message || "Ошибка автоподбора фото стадионов", true);
+      btn.disabled = false;
+      btn.textContent = origTxt;
+    }
   });
   ab.querySelector("#adm_stad_q")?.addEventListener("input", (ev: any) => {
     ADM_STAD_UI.q = ev.target.value;

@@ -1754,7 +1754,7 @@ async function renderClubStadiumTab(
           <div class="stx-arena-id">
             ${stadInfo.photo ? `
               <button type="button" class="stx-arena-thumb" data-open-stadium="${saEsc(team.stadiumId || tid)}" title="Открыть паспорт и фото арены">
-                <img src="${saEsc(stadInfo.photo)}" alt="${saEsc(arenaName)}" onerror="this.parentElement.remove()">
+                <img src="${saEsc(stadInfo.photo)}" alt="${saEsc(arenaName)}" referrerpolicy="no-referrer" onerror="if(this.parentElement)this.parentElement.remove()">
               </button>
             ` : ""}
             <div style="min-width:0;flex:1">
