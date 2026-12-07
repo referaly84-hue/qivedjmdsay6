@@ -1559,7 +1559,7 @@ function formatAdsgramErrMsg(raw: any, fallback: string): string {
     return `Adsgram: неверный тип/префикс Block ID (${s}). Проверьте формат ID (число / int-... / task-...).`;
   }
   if (/Session.*too old|restart the app|Сессия слишком долгая|сессия устарела|перезапустите приложение|too_long_session/i.test(s)) {
-    return 'Обновите страницу или выберите ⚡ MGRAM для просмотра рекламы без перезапуска.';
+    return 'Сессия Telegram для Adsgram устарела — закройте и заново откройте Mini App в Telegram, затем повторите показ.';
   }
   if (/several ads in a row/i.test(s)) {
     return 'Adsgram: подождите пару секунд перед следующим показом.';
@@ -2077,15 +2077,8 @@ export async function runAdsgramBlock(
             stopTaskPoll();
             if (watchdogTimer) clearTimeout(watchdogTimer);
             syncFreshTelegramLaunchParamsToStorage(true);
-            if (session?.mgramAvailable && !opts?.isAdminTest) {
-              closeModal();
-              cancelSession('too_long_session', 'Adsgram Task too long session — fallback to MGRAM', true);
-              void runMgramBlock(blockKey, `⚡ MGRAM · ${title}`, subtitle || 'Быстрая реклама без перезапуска Mini App', { teamId: opts?.teamId }).then((mg) => {
-                finish(mg ? { adProof: mg.adProof, blockKey, blockId: mg.blockId, clicked: !!mg.clicked } : null);
-              });
-              return;
-            }
-            showTaskStatus('Adsgram просит обновить сессию Mini App. Нажмите «Повторить» или обновите вкладку.', true);
+            cancelSession('too_long_session', 'Adsgram Task: требуется обновление сессии Telegram', true);
+            showTaskStatus('Сессия Telegram для Adsgram устарела — нажмите «Повторить» или перезапустите Mini App в Telegram.', true);
           });
 
           taskEl.addEventListener('onFastReturn', () => {
@@ -2370,11 +2363,7 @@ export async function runAdsgramBlock(
           shouldRetryTooLong = true;
         } else {
           cancelSession('too_long_session', 'Adsgram session too old', true);
-          if (session?.mgramAvailable && !opts?.isAdminTest) {
-            const mg = await runMgramBlock(blockKey, `⚡ MGRAM · ${title}`, subtitle || 'Быстрый просмотр без перезапуска приложения', { teamId: opts?.teamId });
-            return mg ? { adProof: mg.adProof, blockKey, blockId: mg.blockId, clicked: !!mg.clicked } : null;
-          }
-          toast('Обновите вкладку или перезапустите приложение в Telegram для следующего показа рекламы.', true);
+          toast('Сессия Telegram для Adsgram устарела — закройте и заново откройте Mini App в Telegram, затем повторите показ.', true);
           return null;
         }
       }
@@ -2431,11 +2420,7 @@ export async function runAdsgramBlock(
           shouldRetryTooLong = true;
         } else {
           if (!completeCalled) cancelSession('too_long_session', 'Adsgram session too old', true);
-          if (session?.mgramAvailable && !opts?.isAdminTest) {
-            const mg = await runMgramBlock(blockKey, `⚡ MGRAM · ${title}`, subtitle || 'Быстрый просмотр без перезапуска приложения', { teamId: opts?.teamId });
-            return mg ? { adProof: mg.adProof, blockKey, blockId: mg.blockId, clicked: !!mg.clicked } : null;
-          }
-          toast('Обновите вкладку или перезапустите приложение в Telegram для следующего показа рекламы.', true);
+          toast('Сессия Telegram для Adsgram устарела — закройте и заново откройте Mini App в Telegram, затем повторите показ.', true);
           return null;
         }
       }

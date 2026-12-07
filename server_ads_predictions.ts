@@ -2342,8 +2342,8 @@ function diagnoseAdError(params: {
         break;
       case 'sdk_blocked':
         if (/сессия устарела|сессия слишком долгая|ontoolongsession|too old|restart the app|перезапустите приложение/i.test(low) || rc === 'too_long_session') {
-          userMistake = 'Adsgram отклонил токен запуска Telegram (долго открыт Mini App) — пользователю предложено продолжить через MGRAM или обновить вкладку.';
-          howToFix = 'Использовать MGRAM (рядом с Adsgram) или заново открыть Mini App в Telegram.';
+          userMistake = 'Adsgram отклонил токен запуска Telegram (Mini App был открыт слишком давно).';
+          howToFix = 'Закрыть и заново открыть Mini App в Telegram (чтобы Telegram выдал свежий initData для Adsgram).';
         } else {
           userMistake = `Не загрузился или оборвался скрипт/запрос Adsgram (${raw}). Причина: блокировщик/Private DNS (AdGuard), VPN или сетевая фильтрация домена adsgram.ai у провайдера.`;
           howToFix = 'Проверить доступность sad.adsgram.ai / api.adsgram.ai, отключить AdBlock/VPN/AdGuard DNS и перезапустить Mini App.';
@@ -6602,7 +6602,6 @@ export function registerAdsAndPredictionsRoutes(app: Express, ctx: AdServerConte
       tgId,
       detail: `Запуск блока (${def.format === 'short' && blockId.startsWith('int-') ? 'Interstitial' : blockId.startsWith('task-') ? 'Task' : 'Rewarded'})`,
     });
-    const mgramCfg = getMgramSettings(ctx, db);
     res.json({
       ok: 1,
       sessionToken: token,
@@ -6612,7 +6611,6 @@ export function registerAdsAndPredictionsRoutes(app: Express, ctx: AdServerConte
       durationSec: def.durationSec,
       requiresClick: def.requiresClick,
       requireS2S: !!db.settings?.requireAdsgramS2S && supportsS2S,
-      mgramAvailable: mgramCfg.configured && mgramCfg.enabled,
     });
   });
 
