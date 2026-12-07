@@ -124,11 +124,11 @@ export const FOREIGN_CLUBS: any[] = [
 
 const MAX_FOREIGN_OFFERS_PER_BUYER_SEASON = 1;
 const MAX_FOREIGN_PENDING_PER_BUYER = 1;
-const MAX_FOREIGN_PENDING_LEAGUE_WIDE = 12;
-const MAX_FOREIGN_AUTO_OFFERS_PER_SEASON = 50;
-const MAX_FOREIGN_OFFERS_PER_RU_CLUB_SEASON = 5;
-const FOREIGN_LEAGUE_MATCH_GAP = 1;
-const FOREIGN_RU_CLUB_MATCH_GAP = 2;
+const MAX_FOREIGN_PENDING_LEAGUE_WIDE = 6;
+const MAX_FOREIGN_AUTO_OFFERS_PER_SEASON = 24;
+const MAX_FOREIGN_OFFERS_PER_RU_CLUB_SEASON = 3;
+const FOREIGN_LEAGUE_MATCH_GAP = 4;
+const FOREIGN_RU_CLUB_MATCH_GAP = 4;
 const FNL_MAX_BUYER_REPUTATION = 67;
 
 function getForeignClubTier(c: any): "top" | "mid" | "lower" | "modest" {
@@ -190,9 +190,20 @@ function getClubLeagueContext(db2: any, clubObj: any) {
 }
 
 function getMvMln(p: any): number {
-  const raw = Number(p?.marketValue || 0);
-  if (!Number.isFinite(raw) || raw <= 0) return 0;
-  return raw >= 1000 ? raw / 1e6 : raw;
+  const raw = p?.marketValue;
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    return raw >= 1000 ? raw / 1e6 : raw;
+  }
+  const s = String(raw || "").trim();
+  if (!s) return 0;
+  const m = s.match(/([0-9]+(?:[.,][0-9]+)?)/);
+  if (!m) return 0;
+  let val = parseFloat(m[1].replace(",", "."));
+  if (!Number.isFinite(val) || val <= 0) return 0;
+  if (/тыс|(?:\d|\s)[kк]/i.test(s) && !/млн|mln|mio/i.test(s)) val /= 1e3;
+  else if (!/млн|mln|mio/i.test(s) && val >= 1000) val /= 1e6;
+  return val;
 }
 
 function getEligibleForeignClubPool(player2: any, clubCtx?: any, db2?: any, seasonStats?: any) {
@@ -371,7 +382,7 @@ function collectPlayerSeasonScoutProfile(db2: any, pid: string, currentFixture?:
   const last5StrongCount = last5.filter((v) => v >= 7.1).length;
   const lastMatchRating = ratingSeq.length ? ratingSeq[ratingSeq.length - 1] : 0;
   const teamMatches = officialTeamDone.length;
-  const isBenchTarget = teamMatches >= 2 && (games <= 2 || (minutes / Math.max(1, teamMatches * 90)) < 0.34);
+  const isBenchTarget = teamMatches >= 8 && games <= 3 && (minutes / Math.max(1, teamMatches * 90)) < 0.22;
 
   return {
     season: targetSeason,
